@@ -1,7 +1,7 @@
 Universe           = vanilla
 Notification       = Never
 Executable         = $(macroDir)/runHFreco.sh
-Arguments          = $(dstList) $(nEvents) $(outDir) $(nSkip)
+Arguments          = $(dstList) $(nEvents) $(outDir) $(nSkip) $(dstList2) $(dstList3)
 Environment        = "MACRO_DIR=$(macroDir)"
 Initialdir         = $(submitDir)
 request_memory                 = 1800MB
@@ -13,14 +13,17 @@ job_lease_duration = 3600
 #Output             = $(logDir)/job-$(Cluster)-$(Process).out
 #Error              = $(logDir)/job-$(Cluster)-$(Process).err
 Log                = /tmp/job-HF-$(Cluster)-$(Process).log
+# second and third input lists: stay empty unless the run was made with getFiles.sh --pair-type (submitCondorJobs.sh then queues them)
+dstList2   =
+dstList3   =
 nEvents    = 0
 nSkip      = 0
 
 # Locations: the directory this file is in (submitCondorJobs.sh runs from there)
 submitDir  = $ENV(PWD)
 macroDir   = $(submitDir)/macro
-outDir     = $(submitDir)/root/
+outDir     = $(submitDir)/root_fastTest/
 #logDir     = $(submitDir)/log
 
 # The queue line is rewritten by submitCondorJobs.sh for each run: one job per sublist of the run
-Queue dstList from /gpfs/mnt/gpfs02/sphenix/user/cdean/software/TrackingAnalysis/Physics_Val_TF/data/fileLists/run3pp_ana581_2026p005_v001_DST_TRKR_TRACKS/jobs/run79516.txt
+Queue dstList from /gpfs/mnt/gpfs02/sphenix/user/cdean/software/TrackingAnalysis/Physics_Val_TF/data/fileLists/run3pp_ana591_2026p007_v001_DST_TRKR_TRACKS/jobs/run81609.txt

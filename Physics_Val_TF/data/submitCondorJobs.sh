@@ -11,6 +11,13 @@ mkdir -p log root
 for runList in $(cat ${runLists})
 do
   echo "Submitting ${runList}"
-  sed -i -e "s|^Queue.*|Queue dstList from ${runList}|" ${submissionFile}
+  # a run made with getFiles.sh --pair-type has "list1,list2" or "list1,list2,list3" on every line: two or three lists per job
+  case $(head -n 1 "${runList}" 2>/dev/null | tr -cd ',' | wc -c | tr -d ' ') in
+    0) queueVars="dstList" ;;
+    1) queueVars="dstList,dstList2" ;;
+    2) queueVars="dstList,dstList2,dstList3" ;;
+    *) echo "ERROR: ${runList}: more than three comma-separated lists on a line"; exit 1 ;;
+  esac
+  sed -i -e "s|^Queue.*|Queue ${queueVars} from ${runList}|" ${submissionFile}
   condor_submit ${submissionFile}
 done

@@ -40,6 +40,18 @@ All the options are in ``getFiles.sh`` and all of them are optional: they overri
 ```
 ``./getFiles.sh --help`` lists everything. Any DST type can be used (``DST_TRKR_TRACKS``, ``DST_TRKR_SEED``, ``DST_TRKR_CLUSTER``, ``DST_COMBINED``, ...).
 
+- Several DST types in one job (tracks, seeds and calorimeter, each with its own build tag)
+
+``DST_TRKR_TRACKS`` carries no clusters. For dE/dx (``use_pid``) or the detector info, read the matching ``DST_TRKR_SEED`` (pruned clusters) in the same job, and for the calorimeter info the ``DST_CALOFITTING``. Up to two extra types are added with ``--pair-type TYPE[:BUILD_TAG[:SEGMENT_DIVISOR]]`` (``-p``):
+```
+./getFiles.sh -b ana573_2026p003_v001 -t DST_TRKR_TRACKS \
+              -p DST_TRKR_SEED:ana571_2026p002_v001 \
+              -p DST_CALOFITTING:pro001_pcdb001_v001 79516
+./submitCondorJobs.sh
+```
+The build tag of each type is its own (``--pair-build-tag T`` is the default for the ``-p`` specs without one, otherwise the main ``-b`` tag is used). The segment divisor says how the extra type is segmented: the main segment ``S`` needs segment ``S / divisor`` of the extra type. The default is 1, the same segment (``DST_TRKR_SEED``), and 100 for the ``DST_CALO*`` types because a calo DST holds 100 tracking segments (``CALO_DIV`` at the top of ``getFiles.sh``, the same 100 as ``kCaloSegmentRatio`` in the macro), so you only add ``:N`` to change it. It does not depend on how many DSTs a job has: a job with segments 5 and 6 gets calo segment 0, one with segments 98 to 101 gets calo segments 0 and 1. A main segment that has no file in one of the types is dropped, with a warning. Every job gets up to three lists: the lines of ``jobs/run<N>.txt`` become ``list1,list2,list3``, the extra lists are in ``<set>/sublists_<type>/`` (a calo list holds the calo DSTs that cover the segments of that job, so it is short), and ``submitCondorJobs.sh`` queues them as ``dstList,dstList2,dstList3``. Without ``--pair-type`` nothing changes.
+By hand: ``macro/runHFreco.sh tracks.list 1000 root/test/ 0 seed.list calo.list`` (the fifth and sixth arguments), or ``Fun4All_HF(1000, "tracks.list", "root/test/", 0, false, "seed.list", "calo.list")``. The run, the segment and what is rerun (unpack/cluster/fit) follow the first list, so put the ``DST_TRKR_TRACKS`` list first. The macro stops if a tracking-like extra list is not the same segments in the same order, or if a calo DST is missing for one of the tracking segments. Each extra list gets its own input manager (``InputManager2``, ``InputManager3``; the calo one is ``CaloInputManager``). With a calo list the macro no longer builds the calo DST path itself (the ``get_calo_info`` block with ``calo_anacdbver``); without one it still does.
+
 Where the files come from: by default the FileCatalog. ``--all-runs`` runs
 ```
 psql FileCatalog -c "select distinct(runnumber) from datasets where tag='<tag>' and dsttype='<type>'"

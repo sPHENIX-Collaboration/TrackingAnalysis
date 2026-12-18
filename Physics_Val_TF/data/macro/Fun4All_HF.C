@@ -4,7 +4,7 @@
 #include <G4_Magnet.C>
 #include <G4_Mbd.C>
 #include <GlobalVariables.C>
-#include <KFParticle_selections.C>
+#include "KFParticle_selections.C"
 #include <Trkr_Clustering.C>
 #include <Trkr_LaserClustering.C>
 #include <Trkr_Reco.C>
@@ -42,6 +42,10 @@
 #include <nnscalemap/nnscalemap.h>
 
 #include <stdio.h>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 R__LOAD_LIBRARY(libfun4all.so)
 R__LOAD_LIBRARY(libffamodules.so)
@@ -107,13 +111,131 @@ std::string GetRunInfo(const std::string &filename)
   return "";
 }
 
+// The DST names of a list file (one per line) or of a single DST file
+std::vector<std::string> ReadDstNames(const std::string &input)
+{
+  std::vector<std::string> names;
+  if (input.find(".list") != std::string::npos)
+  {
+    std::ifstream ifs(input);
+    std::string filepath;
+    while (std::getline(ifs, filepath))
+    {
+      if (!filepath.empty() && filepath.back() == '\r') filepath.pop_back();
+      if (!filepath.empty()) names.push_back(filepath);
+    }
+  }
+  else if (input.find(".root") != std::string::npos)
+  {
+    names.push_back(input);
+  }
+  return names;
+}
+
+// A DST_CALOFITTING DST holds this many tracking DSTs' worth of events: tracking segment S is in calo segment S / ratio
+const int kCaloSegmentRatio = 100;
+
+bool IsCaloDst(const std::string &name)
+{
+  return name.find("DST_CALO") != std::string::npos;
+}
+
+// Do the extra input's DSTs cover the first input's DSTs?
+//  - calo DSTs: every tracking segment S needs calo segment S / kCaloSegmentRatio of the same run, in the extra list
+//  - other types (e.g. DST_TRKR_SEED next to DST_TRKR_TRACKS): the same run and segment, in the same order
+// Raw-hit first inputs (one line per detector stream) are not checked.
+bool ExtraInputCovers(const std::vector<std::string> &first, const std::vector<std::string> &extra)
+{
+  if (first.empty() || first[0].find("DST_STREAMING_EVENT") != std::string::npos)
+  {
+    return true;
+  }
+  if (IsCaloDst(extra[0]))
+  {
+    std::set<std::pair<int, int>> available;
+    for (const auto &f : extra)
+    {
+      available.insert(Fun4AllUtils::GetRunSegment(f));
+    }
+    for (const auto &f : first)
+    {
+      const auto rs = Fun4AllUtils::GetRunSegment(f);
+      if (available.find(std::make_pair(rs.first, rs.second / kCaloSegmentRatio)) == available.end())
+      {
+        std::cout << "No calo DST for run " << rs.first << " segment " << rs.second / kCaloSegmentRatio << " (needed by " << f << ")" << std::endl;
+        return false;
+      }
+    }
+    return true;
+  }
+  if (first.size() != extra.size())
+  {
+    return false;
+  }
+  for (size_t k = 0; k < first.size(); k++)
+  {
+    if (Fun4AllUtils::GetRunSegment(first[k]) != Fun4AllUtils::GetRunSegment(extra[k]))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Optional extra input: DSTs of another type that hold the same events, e.g. DST_TRKR_SEED (the pruned clusters that dE/dx
+// and the detector info need) or DST_CALOFITTING (calorimeter info) next to DST_TRKR_TRACKS. It can be a .list or one .root
+// file, has its own input manager and is matched to the first one by event number. Every input can have its own build tag.
+// The run, the segment and what is unpacked/clustered/fitted (CheckDstType) always follow the FIRST input, so give the
+// DST_TRKR_TRACKS list first. Returns true if it was a calo input.
+bool AddExtraInput(Fun4AllServer *se, const std::string &managerName, const std::string &input, const std::string &inputDST, int which)
+{
+  const std::vector<std::string> dstFiles1 = ReadDstNames(inputDST);
+  const std::vector<std::string> dstFiles = ReadDstNames(input);
+  if (dstFiles.empty())
+  {
+    std::cout << "Input " << which << " " << input << " has no DSTs (it must be a .list or a .root file)! Exit" << std::endl;
+    gSystem->Exit(1);
+  }
+  if (!ExtraInputCovers(dstFiles1, dstFiles))
+  {
+    std::cout << "Input " << which << " does not match the first input: "
+              << (IsCaloDst(dstFiles[0]) ? "a calo DST is missing" : "it must be the same segments in the same order")
+              << " (" << dstFiles1.size() << " vs " << dstFiles.size() << " DSTs)! Exit" << std::endl;
+    gSystem->Exit(1);
+  }
+  auto *in = new Fun4AllDstInputManager(managerName);
+  for (const auto &dstFile : dstFiles)
+  {
+    std::cout << "Adding input " << which << " DST with filepath: " << dstFile << std::endl;
+    in->AddFile(dstFile);
+  }
+  se->registerInputManager(in);
+  std::cout << "Input " << which << ": " << dstFiles.size() << " DST file(s) from " << input << std::endl;
+  return IsCaloDst(dstFiles[0]);
+}
+
 void Fun4All_HF(const int nEvents = 500,
                 const std::string inputDST = "DST_TRKR_TRACKS_run3pp_ana573_2026p003_v001-00079516-00000.root",
                 const std::string outDir = "./",
                 const int nSkip = 0,
-                const bool convertSeeds = false)
+                const bool convertSeeds = false,
+                const std::string inputDST2 = "",
+                const std::string inputDST3 = "")
 {
   using namespace KFPARTICLE;
+
+  run_pipi_reco = false;
+  run_ppi_reco = false;
+  run_Lambdapi_reco = false;
+  run_Kpipi_reco = false;
+  run_KKpi_reco = false;
+  run_Kpi_reco = true;
+  run_pKpi_reco = true;
+  doRescale = false;
+  //get_dEdx_info = false;
+  use_pid = true;
+  pid_frac = 0.60;
+  lf_cuts_setMinMVTXhits = 1;
 
   auto se = Fun4AllServer::instance();
   se->Verbosity(1);
@@ -213,6 +335,26 @@ void Fun4All_HF(const int nEvents = 500,
     se->registerInputManager(hitsin);
   }
 
+  // Optional extra inputs (see AddExtraInput): inputDST2 and inputDST3, e.g. DST_TRKR_SEED and DST_CALOFITTING
+  bool caloFromList = false;  // a DST_CALOFITTING input was given, so the calo DST need not be looked for below
+  {
+    int nExtra = 1;
+    for (const std::string &extra : {inputDST2, inputDST3})
+    {
+      nExtra++;
+      if (extra.empty()) continue;
+      const std::vector<std::string> names = ReadDstNames(extra);
+      const bool calo = !names.empty() && IsCaloDst(names[0]);
+      if (calo && caloFromList)
+      {
+        std::cout << "Two calo inputs were given! Exit" << std::endl;
+        gSystem->Exit(1);
+      }
+      const std::string managerName = calo ? "CaloInputManager" : "InputManager" + std::to_string(nExtra);
+      caloFromList = AddExtraInput(se, managerName, extra, inputDST, nExtra) || caloFromList;
+    }
+  }
+
   rc->set_IntFlag("RUNNUMBER", runnumber);
   rc->set_IntFlag("RUNSEGMENT", segment);
   rc->set_uint64Flag("TIMESTAMP", runnumber);
@@ -238,9 +380,9 @@ void Fun4All_HF(const int nEvents = 500,
   std::stringstream nice_skip;
   nice_skip << std::setw(5) << std::setfill('0') << to_string(nSkip);
 
-  if (get_calo_info)
+  if (get_calo_info && !caloFromList)  // with a calo DST list (inputDST2/inputDST3) the list is the calo input
   {
-    int ratio_nCalo_over_nTrkr = 100; // number of events per calo DST divided by number of events per tracking DST
+    int ratio_nCalo_over_nTrkr = kCaloSegmentRatio; // number of events per calo DST divided by number of events per tracking DST
     std::stringstream nice_segment_calo;
     nice_segment_calo << std::setw(5) << std::setfill('0') << to_string(segment / ratio_nCalo_over_nTrkr);
 
@@ -448,7 +590,37 @@ void Fun4All_HF(const int nEvents = 500,
   {
     Tracking_Reco_SiTpcTrackMatching_run2pp("TRKR_CLUSTER_SEED");
     Tracking_Reco_TrackFit_run2pp("", "TRKR_CLUSTER_SEED");
-    Tracking_Reco_Vertex_run2pp("TRKR_CLUSTER_SEED");
+    //Tracking_Reco_Vertex_run2pp("TRKR_CLUSTER_SEED");
+    
+    auto *se = Fun4AllServer::instance();
+    int verbosity = std::max(Enable::VERBOSITY, Enable::TRACKING_VERBOSITY);
+
+    auto *finder = new PHSimpleVertexFinder;
+    finder->Verbosity(verbosity);
+    finder->setTrkrClusterContainerName("TRKR_CLUSTER_SEED");
+    // new cuts
+    finder->setDcaCut(0.05);
+    finder->setTrackPtCut(0.1);
+    finder->setBeamLineCut(1);
+    finder->setBeamSpotCutX(-0.2, 0.2);
+    finder->setBeamSpotCutY(-0.2, 0.2);
+    finder->setTrackQualityCut(500);
+    finder->setRequireMVTX(true);
+    finder->setRequireINTT(true);
+    finder->setNmvtxRequired(2);
+    finder->setNinttRequired(1);
+    finder->setOutlierPairCut(0.075);
+    finder->set_pp_mode(TRACKING::streaming_mode);
+    se->registerSubsystem(finder);
+
+    if (!G4TRACKING::convert_seeds_to_svtxtracks)
+    {
+      // Propagate track positions to the vertex position
+      auto *vtxProp = new PHActsVertexPropagator;
+      vtxProp->Verbosity(verbosity);
+      vtxProp->fieldMap(G4MAGNET::magfield_tracking);
+      se->registerSubsystem(vtxProp);
+    }
   }
 
   if (get_calo_info)
@@ -535,7 +707,7 @@ void Fun4All_HF(const int nEvents = 500,
   if (run_Lambdapi_reco) end_kfparticle(Lambdapi_output_reco_file, Lambdapi_output_dir);
   if (run_ee_reco) end_kfparticle(ee_output_reco_file, ee_output_dir);
 
-  delete se;
+  //delete se;
 
   std::cout << "Finished" << std::endl;
   gSystem->Exit(0);
